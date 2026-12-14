@@ -1,9 +1,12 @@
 import { initializeApp, getApp, getApps } from 'firebase/app';
 import {
+  initializeAuth,
   getAuth,
+  getReactNativePersistence,
   signInAnonymously,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -26,8 +29,22 @@ if (missingConfig.length > 0) {
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
+let auth;
+
+try {
+  auth = initializeAuth(app, {
+    persistence: getReactNativePersistence(AsyncStorage),
+  });
+} catch (error) {
+  if (error.code === 'auth/already-initialized') {
+    auth = getAuth(app);
+  } else {
+    throw error;
+  }
+}
+
 export const db = getFirestore(app);
-export const auth = getAuth(app);
+export { auth };
 
 export async function ensureSignedIn() {
   if (auth.currentUser) {

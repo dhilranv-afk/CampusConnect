@@ -1,8 +1,9 @@
-import { createEvent } from '../services/eventService';
+import { createEvent, updateEvent, deleteEvent } from '../services/eventService';
 import {
   setSearchQuery,
   setSelectedCategory,
   loadEvents,
+  loadFavorites,
 } from '../redux/slices/eventsSlice';
 import React, { useState, useEffect } from 'react';
 import {
@@ -16,8 +17,9 @@ import {
 } from 'react-native';
 import { useSelector, useDispatch } from 'react-redux';
 import EventCard from '../components/EventCard';
-import { EVENTS, CLUBS } from '../services/mockEvents';
+import { CLUBS } from '../services/mockEvents';
 import { COLORS } from '../styles/theme';
+import { auth } from '../services/firebase';
 import { ActivityIndicator } from 'react-native';
 function Header({ title, subtitle }) {
   return (
@@ -48,11 +50,23 @@ export function HomeScreen({ navigation }) {
     (state) => state.events.error
   );
 
+  const favoritesStatus = useSelector(
+    (state) => state.events.favoritesStatus
+  );
+
+  const apiWarning = useSelector(
+    (state) => state.events.apiWarning
+  );
+
   useEffect(() => {
     if (status === 'idle') {
       dispatch(loadEvents());
     }
-  }, [dispatch, status]);
+
+    if (favoritesStatus === 'idle') {
+      dispatch(loadFavorites());
+    }
+  }, [dispatch, status, favoritesStatus]);
 
   const featured = events.find((event) => event.featured);
 
@@ -70,6 +84,12 @@ export function HomeScreen({ navigation }) {
       {status === 'failed' && (
         <Text style={styles.empty}>
           {error || 'Unable to load events. Please try again.'}
+        </Text>
+      )}
+
+      {status === 'succeeded' && apiWarning && (
+        <Text style={styles.empty}>
+          {apiWarning} Campus events remain available.
         </Text>
       )}
 
@@ -147,6 +167,10 @@ export function ExploreScreen({ navigation }) {
     (state) => state.events.selectedCategory
   );
 
+  const status = useSelector((state) => state.events.status);
+  const error = useSelector((state) => state.events.error);
+  const apiWarning = useSelector((state) => state.events.apiWarning);
+
   const categories = [
     'All',
     ...new Set(events.map((event) => event.category)),
@@ -171,6 +195,28 @@ export function ExploreScreen({ navigation }) {
         title="Explore"
         subtitle="Find something happening around you."
       />
+
+      {status === 'loading' && (
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      )}
+
+      {status === 'failed' && (
+        <View style={styles.emptyBox}>
+          <Text style={styles.empty}>
+            {error || 'Unable to load events.'}
+          </Text>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={() => dispatch(loadEvents())}
+          >
+            <Text style={styles.buttonText}>Try Again</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {status === 'succeeded' && apiWarning && (
+        <Text style={styles.empty}>{apiWarning}</Text>
+      )}
 
       <TextInput
         style={styles.search}
@@ -223,7 +269,7 @@ export function ExploreScreen({ navigation }) {
         {filtered.length} Events Found
       </Text>
 
-      {filtered.length > 0 ? (
+      {status === 'succeeded' && filtered.length > 0 ? (
         filtered.map((event) => (
           <EventCard
             key={event.id}
@@ -233,56 +279,209 @@ export function ExploreScreen({ navigation }) {
             }
           />
         ))
-      ) : (
+      ) : status === 'succeeded' ? (
         <Text style={styles.empty}>
           No events found. Try another search.
         </Text>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+
+export function EventDetailsScreen({ route, navigation }) {
+  const { event } = route.params;
+  const dispatch = useDispatch();
+
+  const [displayEvent, setDisplayEvent] = useState(event);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(event.title || '');
+  const [location, setLocation] = useState(event.location || '');
+  const [description, setDescription] = useState(event.description || '');
+  const [submitting, setSubmitting] = useState(false);
+
+  const isOwner =
+    event.source === 'campus' &&
+    Boolean(event.createdBy) &&
+    auth.currentUser?.uid === event.createdBy;
+
+  const saveChanges = async () => {
+    if (!title.trim() || !location.trim() || !description.trim()) {
+      Alert.alert('Missing information', 'Please complete all required fields.');
+      return;
+    }
+
+    if (submitting) return;
+
+    try {
+      setSubmitting(true);
+
+      const updated = await updateEvent(event.id, {
+        title,
+        location,
+        description,
+      });
+
+      setDisplayEvent(updated);
+      await dispatch(loadEvents()).unwrap();
+      setEditing(false);
+      Alert.alert('Success', 'Your event has been updated.');
+    } catch (error) {
+      Alert.alert(
+        'Unable to update event',
+        error.message || 'Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete event?',
+      'This will permanently remove your event from CampusConnect.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteEvent(event.id);
+              await dispatch(loadEvents()).unwrap();
+              Alert.alert('Deleted', 'Your event has been removed.');
+              navigation.goBack();
+            } catch (error) {
+              Alert.alert(
+                'Unable to delete event',
+                error.message || 'Please try again.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const cancelEditing = () => {
+    setTitle(displayEvent.title || '');
+    setLocation(displayEvent.location || '');
+    setDescription(displayEvent.description || '');
+    setEditing(false);
+  };
+
+  return (
+    <ScrollView style={styles.screen}>
+      <View style={[styles.detailBanner, { backgroundColor: displayEvent.color }]}>
+        <Text style={styles.detailEmoji}>{displayEvent.emoji}</Text>
+      </View>
+
+      <Text style={styles.category}>{displayEvent.category}</Text>
+
+      {editing ? (
+        <>
+          <Text style={styles.inputLabel}>Event Title *</Text>
+          <TextInput
+            style={styles.formInput}
+            value={title}
+            onChangeText={setTitle}
+            maxLength={100}
+            placeholder="Event title"
+          />
+
+          <Text style={styles.inputLabel}>Location *</Text>
+          <TextInput
+            style={styles.formInput}
+            value={location}
+            onChangeText={setLocation}
+            placeholder="Event location"
+          />
+
+          <Text style={styles.inputLabel}>Description *</Text>
+          <TextInput
+            style={[styles.formInput, styles.multiline]}
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            placeholder="Event description"
+          />
+
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={saveChanges}
+            disabled={submitting}
+          >
+            <Text style={styles.buttonText}>
+              {submitting ? 'Saving Changes...' : 'Save Changes'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={cancelEditing}
+            disabled={submitting}
+          >
+            <Text style={styles.buttonText}>Cancel</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          <Text style={styles.detailTitle}>{displayEvent.title}</Text>
+
+          <View style={styles.detailBox}>
+            <Text style={styles.detailInfo}>📅  {displayEvent.date}</Text>
+            <Text style={styles.detailInfo}>🕒  {displayEvent.time}</Text>
+            <Text style={styles.detailInfo}>📍  {displayEvent.location}</Text>
+          </View>
+
+          <Text style={styles.sectionTitle}>About this event</Text>
+          <Text style={styles.description}>{displayEvent.description}</Text>
+
+          {isOwner && (
+            <>
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={() => setEditing(true)}
+              >
+                <Text style={styles.buttonText}>Edit Event</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.primaryButton, { backgroundColor: '#B42318' }]}
+                onPress={confirmDelete}
+              >
+                <Text style={styles.buttonText}>Delete Event</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          <Text style={styles.footer}>
+            {displayEvent.source === 'ticketmaster'
+              ? 'Event information provided by Ticketmaster.'
+              : 'Event shared by the CampusConnect community.'}
+          </Text>
+        </>
       )}
     </ScrollView>
   );
 }
 
-
-export function EventDetailsScreen({ route }) {
-  const { event } = route.params;
-
-  return (
-    <ScrollView style={styles.screen}>
-      <View style={[styles.detailBanner, { backgroundColor: event.color }]}>
-        <Text style={styles.detailEmoji}>{event.emoji}</Text>
-      </View>
-
-      <Text style={styles.category}>{event.category}</Text>
-      <Text style={styles.detailTitle}>{event.title}</Text>
-
-      <View style={styles.detailBox}>
-        <Text style={styles.detailInfo}>📅  {event.date}</Text>
-        <Text style={styles.detailInfo}>🕒  {event.time}</Text>
-        <Text style={styles.detailInfo}>📍  {event.location}</Text>
-      </View>
-
-      <Text style={styles.sectionTitle}>About this event</Text>
-      <Text style={styles.description}>{event.description}</Text>
-
-      <Text style={styles.footer}>
-        Event information is currently demonstration data.
-      </Text>
-    </ScrollView>
-  );
-}
-
 export function SavedEventsScreen({ navigation }) {
-  const favorites = useSelector(
-    (state) => state.events.favorites
+  const favorites = useSelector((state) => state.events.favorites);
+  const events = useSelector((state) => state.events.items);
+  const favoritesStatus = useSelector((state) => state.events.favoritesStatus);
+  const favoritesError = useSelector((state) => state.events.favoritesError);
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    if (favoritesStatus === 'idle') {
+      dispatch(loadFavorites());
+    }
+  }, [dispatch, favoritesStatus]);
+
+  const savedEvents = events.filter((event) =>
+    favorites.includes(event.id)
   );
-
- const events = useSelector(
-  (state) => state.events.items
-);
-
-const savedEvents = events.filter((event) =>
-  favorites.includes(event.id)
-);
 
   return (
     <ScrollView style={styles.screen}>
@@ -295,13 +494,32 @@ const savedEvents = events.filter((event) =>
         {savedEvents.length} Saved Events
       </Text>
 
-      {savedEvents.length > 0 ? savedEvents.map((event) => (
+      {favoritesStatus === 'loading' && (
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      )}
+
+      {favoritesStatus === 'failed' && (
+        <View style={styles.emptyBox}>
+          <Text style={styles.empty}>
+            {favoritesError || 'Unable to load saved events.'}
+          </Text>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={() => dispatch(loadFavorites())}
+          >
+            <Text style={styles.buttonText}>Try Again</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {favoritesStatus === 'succeeded' && savedEvents.length > 0
+        ? savedEvents.map((event) => (
         <EventCard
           key={event.id}
           event={event}
           onPress={() => navigation.navigate('EventDetails', { event })}
         />
-      )) : (
+      )) : favoritesStatus === 'succeeded' ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyEmoji}>♡</Text>
           <Text style={styles.emptyTitle}>Nothing saved yet</Text>
@@ -309,7 +527,7 @@ const savedEvents = events.filter((event) =>
             Explore events and tap the heart to save your favourites.
           </Text>
         </View>
-      )}
+      ) : null}
     </ScrollView>
   );
 }

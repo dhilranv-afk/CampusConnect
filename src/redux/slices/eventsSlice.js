@@ -1,6 +1,9 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { EVENTS } from '../../services/mockEvents';
-import { fetchEvents } from '../../services/eventService';
+import {
+  fetchEvents,
+  fetchFavorites as fetchSavedFavorites,
+  persistFavorite,
+} from '../../services/eventService';
 
 export const loadEvents = createAsyncThunk(
   'events/loadEvents',
@@ -15,31 +18,52 @@ export const loadEvents = createAsyncThunk(
   }
 );
 
+export const loadFavorites = createAsyncThunk(
+  'events/loadFavorites',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await fetchSavedFavorites();
+    } catch (error) {
+      return rejectWithValue(
+        error.message || 'Unable to retrieve saved events.'
+      );
+    }
+  }
+);
+
+export const toggleFavorite = createAsyncThunk(
+  'events/toggleFavorite',
+  async (eventId, { getState, rejectWithValue }) => {
+    const currentlySaved = getState().events.favorites.includes(eventId);
+
+    try {
+      const saved = await persistFavorite(eventId, currentlySaved);
+      return { eventId, saved };
+    } catch (error) {
+      return rejectWithValue(
+        error.message || 'Unable to update saved events.'
+      );
+    }
+  }
+);
+
 const initialState = {
-  items: EVENTS,
+  items: [],
   favorites: [],
   searchQuery: '',
   selectedCategory: 'All',
   status: 'idle',
+  favoritesStatus: 'idle',
+  apiWarning: null,
   error: null,
+  favoritesError: null,
 };
 
 const eventsSlice = createSlice({
   name: 'events',
   initialState,
+
   reducers: {
-    toggleFavorite: (state, action) => {
-      const eventId = action.payload;
-
-      if (state.favorites.includes(eventId)) {
-        state.favorites = state.favorites.filter(
-          (id) => id !== eventId
-        );
-      } else {
-        state.favorites.push(eventId);
-      }
-    },
-
     setEvents: (state, action) => {
       state.items = action.payload;
       state.status = 'succeeded';
@@ -72,19 +96,44 @@ const eventsSlice = createSlice({
         state.error = null;
       })
       .addCase(loadEvents.fulfilled, (state, action) => {
-        state.items = action.payload;
+        state.items = action.payload.events;
+        state.apiWarning = action.payload.apiWarning;
         state.status = 'succeeded';
         state.error = null;
       })
       .addCase(loadEvents.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || action.error.message;
+      })
+
+      .addCase(loadFavorites.pending, (state) => {
+        state.favoritesStatus = 'loading';
+        state.favoritesError = null;
+      })
+      .addCase(loadFavorites.fulfilled, (state, action) => {
+        state.favorites = action.payload;
+        state.favoritesStatus = 'succeeded';
+      })
+      .addCase(loadFavorites.rejected, (state, action) => {
+        state.favoritesStatus = 'failed';
+        state.favoritesError = action.payload || action.error.message;
+      })
+
+      .addCase(toggleFavorite.fulfilled, (state, action) => {
+        const { eventId, saved } = action.payload;
+
+        if (saved && !state.favorites.includes(eventId)) {
+          state.favorites.push(eventId);
+        } else if (!saved) {
+          state.favorites = state.favorites.filter(
+            (id) => id !== eventId
+          );
+        }
       });
   },
 });
 
 export const {
-  toggleFavorite,
   setEvents,
   setSearchQuery,
   setSelectedCategory,
