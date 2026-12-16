@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 
 import { db, ensureSignedIn } from './firebase';
+import { EVENTS } from './mockEvents';
 
 const eventsCollection = collection(db, 'events');
 
@@ -128,7 +129,10 @@ export async function fetchEvents() {
     };
   } catch (error) {
     console.error('Event retrieval error:', error);
-    throw new Error('Unable to retrieve events from the cloud.');
+    return {
+      events: EVENTS,
+      apiWarning: 'Cloud sync is unavailable. Showing demo events.',
+    };
   }
 }
 
